@@ -649,31 +649,20 @@ static int csid_set_power(struct v4l2_subdev *sd, int on)
 
 		ret = pm_runtime_resume_and_get(dev);
 		if (ret < 0)
-			return ret;
+			goto error_parent;
 
 		ret = regulator_bulk_enable(csid->num_supplies,
 					    csid->supplies);
-		if (ret < 0) {
-			pm_runtime_put_sync(dev);
-			return ret;
-		}
+		if (ret < 0)
+			goto error_pm_runtime;
 
 		ret = csid_set_clock_rates(csid);
-		if (ret < 0) {
-			regulator_bulk_disable(csid->num_supplies,
-					       csid->supplies);
-			pm_runtime_put_sync(dev);
-			return ret;
-		}
+		if (ret < 0)
+			goto error_regulators;
 
 		ret = camss_enable_clocks(csid->nclocks, csid->clock, dev);
-		if (ret < 0) {
-			camss_mmcx_set_need(camss, &csid->mmcx_need, 0);
-			regulator_bulk_disable(csid->num_supplies,
-					       csid->supplies);
-			pm_runtime_put_sync(dev);
-			return ret;
-		}
+		if (ret < 0)
+			goto error_mmcx;
 
 		csid->phy.need_vc_update = true;
 
@@ -683,11 +672,7 @@ static int csid_set_power(struct v4l2_subdev *sd, int on)
 		if (ret < 0) {
 			disable_irq(csid->irq);
 			camss_disable_clocks(csid->nclocks, csid->clock);
-			camss_mmcx_set_need(camss, &csid->mmcx_need, 0);
-			regulator_bulk_disable(csid->num_supplies,
-					       csid->supplies);
-			pm_runtime_put_sync(dev);
-			return ret;
+			goto error_mmcx;
 		}
 
 		csid->res->hw_ops->hw_version(csid);
@@ -700,6 +685,17 @@ static int csid_set_power(struct v4l2_subdev *sd, int on)
 		pm_runtime_put_sync(dev);
 		csid->res->parent_dev_ops->put(camss, csid->id);
 	}
+
+	return ret;
+
+error_mmcx:
+	camss_mmcx_set_need(camss, &csid->mmcx_need, 0);
+error_regulators:
+	regulator_bulk_disable(csid->num_supplies, csid->supplies);
+error_pm_runtime:
+	pm_runtime_put_sync(dev);
+error_parent:
+	csid->res->parent_dev_ops->put(camss, csid->id);
 
 	return ret;
 }
