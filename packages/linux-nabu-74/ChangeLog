@@ -1,3 +1,10 @@
+2026-11-30 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.rc5-0:
+	- Linux: merge upstream Linux 7.4-rc5 (v7.4-rc5), picking up Adreno A6xx suspend preemption/BW/GMU fixes and QDSP6 compress/clock fixes
+	- Config: disable CONFIG_RT_GROUP_SCHED in nabu_defconfig for cgroup v2 real-time audio (rtkit/PipeWire)
+	- Media: Iris tear down legacy VPU5 core on system s2idle suspend, fixing -ETIMEDOUT (-110) after wake
+	- Packaging: bump linux-nabu-74 to 7.4.rc5-0 (kernel release 7.4.0-rc5-0-krjy)
+
 2026-11-22 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.0.rc3-4 (cumulative from 7.4.0.rc2-1):
 	- 7.4.0.rc2-1: Linux 7.4-rc2 rebase; PDC s2idle wake, camera clock/regulator, Iris power/watchdog adaptation, touch, audio and Type-C resume fixes
