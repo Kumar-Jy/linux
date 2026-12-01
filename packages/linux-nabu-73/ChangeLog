@@ -1,3 +1,8 @@
+2026-12-01 Kumarjy <kumrjy1@gmail.com>
+	* 7.3.7-0:
+	- Linux: merge upstream stable Linux 7.3.7 (v7.3.7)
+	- Packaging: bump linux-nabu to 7.3.7-0 (kernel release 7.3.7-0-krjy)
+
 2026-11-28 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.3.6-1:
 	- Config: disable CONFIG_RT_GROUP_SCHED in nabu_defconfig for cgroup v2 real-time audio (rtkit/PipeWire)
