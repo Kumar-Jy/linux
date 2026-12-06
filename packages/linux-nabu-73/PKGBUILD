@@ -15,7 +15,7 @@
 #   - Default config: arch/arm64/configs/nabu_defconfig
 
 pkgbase=linux-nabu
-pkgver=7.3.7
+pkgver=7.3.8
 pkgrel=0
 arch=('aarch64')
 url="https://github.com/Kumar-Jy/linux"

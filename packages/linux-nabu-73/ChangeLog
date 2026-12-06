@@ -1,3 +1,10 @@
+2026-12-06 Kumarjy <kumrjy1@gmail.com>
+	* 7.3.8-0:
+	- Linux: merge upstream stable Linux 7.3.8 (v7.3.8)
+	- Audio: revert WCD9340 capture-port stop change that broke later mic captures
+	- Media: CAMSS fix boot-time video open oops, power only while streaming, unwind CSID errors
+	- Packaging: bump linux-nabu to 7.3.8-0 (kernel release 7.3.8-0-krjy)
+
 2026-12-01 Kumarjy <kumrjy1@gmail.com>
 	* 7.3.7-0:
 	- Linux: merge upstream stable Linux 7.3.7 (v7.3.7)
