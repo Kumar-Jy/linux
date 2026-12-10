@@ -74,7 +74,7 @@ The Xiaomi Pad 5 (nabu) hardware stack is integrated onto the upstream **Linux 7
 ### 5. Sleep, Power Management & System Stability
 - **S2idle Power Button Grace Window**: Restored a 300ms hardware timer grace window (`CONFIG_SUSPEND_S2IDLE_WAKE_GRACE`) in the PM core and hooked `pm_s2idle_set_wake_irq` for the PM8941 power key, eliminating instant wakeups upon button release.
 - **Keyboard Cover Pinctrl**: Preserved active pin control across display blanking in `xiaomi_keyboard.c`, eliminating I2C bus stalls when the screen turns off.
-- **UFS Storage**: 8-row frequency table (`freq-table-hz`) locking gears `<37500000 300000000>` for Samsung UFS stability; inline crypto engine bypass (`/delete-property/ qcom,ice;`).
+- **UFS Storage**: 8-row frequency table (`freq-table-hz`) locking gears `<37500000 300000000>` for Samsung UFS stability; inline crypto engine enabled (`qcom,ice = <&ice>`, `&ice { status = "okay"; }`) — verified on nabu: ICE v3.1.79, AES-256-XTS, 32 keyslots, `gcc_ufs_phy_ice_core_clk` enables cleanly.
 - **Zap Shader Early Bundling**: Bundle `/lib/firmware/qcom/sm8150/xiaomi/nabu/a640_zap.mbn` in initramfs via `mkinitcpio.conf` `FILES=`.
 - **Sensors**: FastRPC SLPI sensor PDR registration with SDSP high-IOVA alias mapping for auto-rotation and ambient light sensing.
 
