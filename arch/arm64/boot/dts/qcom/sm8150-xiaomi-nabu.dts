@@ -1615,10 +1615,7 @@
 	status = "disabled";
 };
 
-&ufs_mem_hc {
-	/delete-property/ qcom,ice;
-};
-
+/* UFS ICE: verified working on nabu (ICE v3.1.79, AES-256-XTS, 32 keyslots) */
 &ice {
-	status = "disabled";
+	status = "okay";
 };
