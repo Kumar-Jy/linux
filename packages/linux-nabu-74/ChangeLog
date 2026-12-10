@@ -1,3 +1,8 @@
+2026-12-10 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.rc6-0:
+	- Camera: add CAMSS MMCX power-domain votes for camera clock rates
+	- Storage: enable the Nabu UFS inline crypto engine
+
 2026-12-08 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.rc6-0:
 	- Linux: merge upstream Linux 7.4-rc6 (v7.4-rc6), picking up fixes across networking, NVMe, MMC, qcom pinctrl/pmdomain/clk and filesystems
