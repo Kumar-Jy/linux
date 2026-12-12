@@ -5,7 +5,11 @@
 
 regenerate_uki() {
     local kernver
-    kernver=$(ls /usr/lib/modules/ 2>/dev/null | sort -V | tail -1)
+    # The installed package owns this link; do not select an older preserved
+    # module tree (or a newer kernel from the other track).
+    kernver=$(readlink /boot/vmlinuz-linux-nabu 2>/dev/null)
+    kernver=${kernver##*/}
+    kernver=${kernver#vmlinuz-}
     [ -n "$kernver" ] || return 0
     [ -f "/boot/vmlinuz-${kernver}" ] || return 0
 
@@ -82,8 +86,8 @@ ensure_s2idle_default() {
     if [ ! -f "$f" ]; then
         printf 'root=PARTLABEL=linux rw systemd.gpt_auto=no fbcon=rotate:1 fw_devlink=permissive acpi=off earlycon mem_sleep_default=s2idle\n' > "$f"
     else
-        sed -i -E 's/mem_sleep_default=[^[:space:]]+/mem_sleep_default=s2idle/g' "$f"
-        grep -q 'mem_sleep_default=s2idle' "$f" || \
+        # Supply the default only when the user has not chosen a sleep mode.
+        grep -q 'mem_sleep_default=' "$f" || \
             sed -i '$ s/$/ mem_sleep_default=s2idle/' "$f"
     fi
 }
@@ -109,8 +113,8 @@ pre_upgrade() {
 }
 
 show_changelog() {
-    echo -e "\n\e[1;34m::\e[0m \e[1mlinux-nabu ($1) changelog highlights:\e[0m"
-    echo "   * Kernel: Linux 7.4-rc3, sm8150 baseline"
+    echo -e "\n\e[1;34m::\e[0m \e[1mlinux-nabu-rc ($1) changelog highlights:\e[0m"
+    echo "   * Kernel: Linux 7.4 release candidate, sm8150 baseline"
     echo "   * Display: DSI PLL lock fix on boot, PHY runtime resume, PLL bias protection"
     echo "   * Graphics: Adreno 640 Zap shader early initramfs bundling (clean DRM boot)"
     echo "   * UFS: DT frequency table + reset quirk for Samsung UFS"

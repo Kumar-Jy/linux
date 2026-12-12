@@ -1,3 +1,8 @@
+2026-12-12 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.rc6-0:
+	- Packaging: publish opt-in linux-nabu-rc and linux-nabu-rc-headers, conflicting with stable packages that share boot files
+	- Packaging: preserve the user's mem_sleep_default setting on install/upgrade; default to s2idle only when absent
+
 2026-12-10 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.rc6-0:
 	- Camera: add CAMSS MMCX power-domain votes for camera clock rates

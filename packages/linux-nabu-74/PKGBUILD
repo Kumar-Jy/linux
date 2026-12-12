@@ -14,7 +14,7 @@
 #   - Device Tree: sm8150-xiaomi-nabu.dtb
 #   - Default config: arch/arm64/configs/nabu_defconfig
 
-pkgbase=linux-nabu
+pkgbase=linux-nabu-rc
 pkgver=7.4.rc6
 pkgrel=0
 arch=('aarch64')
@@ -73,12 +73,13 @@ options qcom_iris allow_fw_boot=1 cached_capture=1
 EOF
 }
 
-_package() {
-  pkgdesc="The Linux Kernel and modules for the Xiaomi Pad 5 (nabu)"
+package_linux-nabu-rc() {
+  pkgdesc="Release-candidate Linux kernel and modules for the Xiaomi Pad 5 (nabu)"
   depends=('coreutils' 'linux-firmware-whence' 'linux-firmware-atheros' 'wireless-regdb' 'kmod' 'mkinitcpio>=0.7' 'ukify')
   optdepends=('linux-firmware-xiaomi-nabu: camera/iris/SLPI firmware (venus.mbn, slpi_nb.mbn) - not in standard repos')
   provides=("linux=${pkgver}")
-  conflicts=('linux')
+  # Shared boot files: users must explicitly switch between stable and RC.
+  conflicts=('linux' 'linux-nabu')
   install="linux-nabu.install"
 
   cd "${srcdir}/linux-nabu"
@@ -96,10 +97,10 @@ default_cmdline="/etc/cmdline.d/root.conf"
 PRESET
 }
 
-_package-headers() {
-  pkgdesc="Header files and scripts for building modules for the linux-nabu kernel"
+package_linux-nabu-rc-headers() {
+  pkgdesc="Header files and scripts for building modules for the linux-nabu-rc kernel"
   provides=("linux-headers=${pkgver}")
-  conflicts=('linux-headers')
+  conflicts=('linux-headers' 'linux-nabu-headers')
 
   cd "${srcdir}/linux-nabu"
   local builddir="$pkgdir/usr/lib/modules/$(<version)/build"
@@ -170,8 +171,3 @@ _package-headers() {
 }
 
 pkgname=("${pkgbase}" "${pkgbase}-headers")
-for _p in ${pkgname[@]}; do
-  eval "package_${_p}() {
-    _package${_p#${pkgbase}}
-  }"
-done
