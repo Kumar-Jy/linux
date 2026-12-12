@@ -356,3 +356,4 @@ jobs:
             gh workflow run "Arch pkgs" --repo Kumar-Jy/nabu-pkgs --ref arch -f kernel_tracks=7.3 2>/dev/null || true
           fi
           gh workflow run "ubuntu-repo.yml" --repo Kumar-Jy/nabu-pkgs --ref ubuntu 2>/dev/null || true
+          gh workflow run "fedora-repo.yml" --repo Kumar-Jy/nabu-pkgs --ref fedora 2>/dev/null || true
