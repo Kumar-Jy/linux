@@ -848,8 +848,8 @@ void iris_vb2_queue_error(struct iris_inst *inst)
 	struct v4l2_m2m_ctx *m2m_ctx = inst->m2m_ctx;
 	struct vb2_queue *q;
 
-	/* Late firmware errors can arrive after userspace closed the instance. */
-	if (!m2m_ctx)
+	/* Late firmware errors can arrive while iris_close() frees the context. */
+	if (!m2m_ctx || inst->m2m_ctx_released)
 		return;
 
 	q = v4l2_m2m_get_src_vq(m2m_ctx);

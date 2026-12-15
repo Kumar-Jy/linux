@@ -324,6 +324,9 @@ static int iris_hfi_gen2_handle_input_buffer(struct iris_inst *inst,
 	struct iris_buffer *buf;
 	bool found = false;
 
+	if (inst->m2m_ctx_released)
+		return 0;
+
 	v4l2_m2m_for_each_src_buf_safe(m2m_ctx, m2m_buffer, n) {
 		buf = to_iris_buffer(&m2m_buffer->vb);
 		if (buf->index == buffer->index) {
@@ -353,6 +356,9 @@ static int iris_hfi_gen2_handle_output_buffer(struct iris_inst *inst,
 	struct iris_buffer *buf;
 	bool found = false;
 	int ret;
+
+	if (inst->m2m_ctx_released)
+		return 0;
 
 	if (hfi_buffer->flags & HFI_BUF_FW_FLAG_LAST) {
 		ret = iris_inst_sub_state_change_drain_last(inst);
@@ -403,6 +409,9 @@ static void iris_hfi_gen2_handle_dequeue_buffers(struct iris_inst *inst)
 	struct v4l2_m2m_ctx *m2m_ctx = inst->m2m_ctx;
 	struct v4l2_m2m_buffer *buffer, *n;
 	struct iris_buffer *buf = NULL;
+
+	if (inst->m2m_ctx_released)
+		return;
 
 	v4l2_m2m_for_each_src_buf_safe(m2m_ctx, buffer, n) {
 		buf = to_iris_buffer(&buffer->vb);
@@ -534,6 +543,9 @@ static void iris_hfi_gen2_read_input_subcr_params(struct iris_inst *inst)
 	u32 full_range, width, height;
 	struct vb2_queue *dst_q;
 	struct v4l2_ctrl *ctrl;
+
+	if (inst->m2m_ctx_released)
+		return;
 
 	subsc_params = inst_hfi_gen2->src_subcr_params;
 	width = (subsc_params.bitstream_resolution &
