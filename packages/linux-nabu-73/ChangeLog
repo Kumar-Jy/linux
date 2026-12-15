@@ -1,3 +1,10 @@
+2026-12-15 Kumarjy <kumrjy1@gmail.com>
+	* 7.3.9-0:
+	- Linux: merge upstream stable Linux 7.3.9 (v7.3.9), picking up fixes across networking, USB, GPU, NVMe, ntfs and xfrm
+	- Iris: fix VP9 hardware decode on SM8150 by enforcing the firmware's 11-DPB capture minimum and hardening the queue-error path
+	- Iris: fix use-after-free during close when a late firmware response races with teardown
+	- Packaging: bump linux-nabu to 7.3.9-0 (kernel release 7.3.9-0-krjy)
+
 2026-12-06 Kumarjy <kumrjy1@gmail.com>
 	* 7.3.8-0:
 	- Linux: merge upstream stable Linux 7.3.8 (v7.3.8)
