@@ -195,6 +195,27 @@ int iris_vdec_try_fmt(struct iris_inst *inst, struct v4l2_format *f)
 	return 0;
 }
 
+static void iris_vdec_update_min_buffers(struct iris_inst *inst)
+{
+	struct vb2_queue *dst_q;
+	struct v4l2_ctrl *ctrl;
+
+	/*
+	 * Userspace negotiates the capture queue (and queries
+	 * V4L2_CID_MIN_BUFFERS_FOR_CAPTURE) before streaming starts, long
+	 * before firmware reports its buffer requirements.  Publish the
+	 * codec-derived minimum as soon as the format is known so the
+	 * capture queue is allocated with enough buffers.
+	 */
+	ctrl = v4l2_ctrl_find(&inst->ctrl_handler,
+			      V4L2_CID_MIN_BUFFERS_FOR_CAPTURE);
+	if (ctrl)
+		v4l2_ctrl_s_ctrl(ctrl, inst->buffers[BUF_OUTPUT].min_count);
+
+	dst_q = v4l2_m2m_get_dst_vq(inst->m2m_ctx);
+	dst_q->min_reqbufs_allocation = inst->buffers[BUF_OUTPUT].min_count;
+}
+
 int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
 {
 	struct v4l2_format *fmt, *output_fmt;
@@ -255,6 +276,8 @@ int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
 		inst->crop.top = 0;
 		inst->crop.width = f->fmt.pix_mp.width;
 		inst->crop.height = f->fmt.pix_mp.height;
+
+		iris_vdec_update_min_buffers(inst);
 		break;
 	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
 		if (!check_format(inst, f->fmt.pix_mp.pixelformat, f->type))
@@ -294,6 +317,8 @@ int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
 		inst->crop.width = f->fmt.pix_mp.width;
 		inst->crop.height = f->fmt.pix_mp.height;
 		inst->capture_format_changed = true;
+
+		iris_vdec_update_min_buffers(inst);
 		break;
 	default:
 		return -EINVAL;
