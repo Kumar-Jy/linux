@@ -101,9 +101,12 @@ jobs:
           mkdir -p pkg-out
           echo "::group::Building .deb (Ubuntu, branch $branch)..."
           export PATH="/usr/lib/rust-1.85/bin:$PATH"
-          export RUST_LIB_SRC="/usr/src/rustc-$(rustc --version | cut -d' ' -f2)/library"
+          export RUSTC="/usr/lib/rust-1.85/bin/rustc"
+          export BINDGEN="$(command -v bindgen-0.71 || command -v bindgen)"
+          export RUST_LIB_SRC="/usr/src/rustc-$("$RUSTC" --version | cut -d' ' -f2)/library"
           export DTC_FLAGS="-@"
           export LOCALVERSION=""
+          make ARCH=arm64 rustavailable
           make ARCH=arm64 nabu_defconfig
           if [[ "$branch" == *"7.4"* || "$branch" == *"74"* ]]; then
             grep -q '^CONFIG_ANDROID_BINDER_IPC_RUST=y$' .config || {
