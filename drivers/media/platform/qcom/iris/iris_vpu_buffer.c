@@ -2376,7 +2376,14 @@ static int output_min_count(struct iris_inst *inst)
 
 	/* fw_min_count > 0 indicates reconfig event has already arrived */
 	if (inst->fw_min_count) {
-		if (iris_split_mode_enabled(inst) &&
+		/*
+		 * Legacy VPU5 firmware requires the client-visible OUTPUT2
+		 * count to reach the DPB hold count (11 for VP9 on SM8150);
+		 * only newer firmware can keep OUTPUT2 at the split-mode
+		 * minimum of 4.
+		 */
+		if (!inst->core->iris_platform_data->legacy_vpu5 &&
+		    iris_split_mode_enabled(inst) &&
 		    (inst->codec == V4L2_PIX_FMT_VP9 ||
 		     inst->codec == V4L2_PIX_FMT_AV1))
 			return min_t(u32, 4, inst->fw_min_count);
@@ -2385,7 +2392,8 @@ static int output_min_count(struct iris_inst *inst)
 	}
 
 	if (inst->codec == V4L2_PIX_FMT_VP9)
-		output_min_count = 9;
+		output_min_count = inst->core->iris_platform_data->legacy_vpu5 ?
+				   VP9_GEN1_MIN_DPB_COUNT : 9;
 	else if (inst->codec == V4L2_PIX_FMT_AV1)
 		output_min_count = 11;
 
