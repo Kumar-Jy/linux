@@ -1,3 +1,10 @@
+2026-12-15 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.rc7-0:
+	- Linux: merge upstream Linux 7.4-rc7 (v7.4-rc7), picking up fixes across GPU, networking, arm64, input, USB, tracing and fuse
+	- Iris: fix VP9 hardware decode on SM8150 by enforcing the firmware's 11-DPB capture minimum and hardening the queue-error path
+	- Iris: fix use-after-free during close when a late firmware response races with teardown
+	- Packaging: bump linux-nabu-rc to 7.4.rc7-0 (kernel release 7.4.0-rc7-0-krjy)
+
 2026-12-12 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.rc6-0:
 	- Packaging: publish opt-in linux-nabu-rc and linux-nabu-rc-headers, conflicting with stable packages that share boot files
