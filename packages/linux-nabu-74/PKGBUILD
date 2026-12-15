@@ -21,7 +21,7 @@ arch=('aarch64')
 url="https://github.com/Kumar-Jy/linux"
 license=('GPL2')
 changelog=ChangeLog
-makedepends=('bc' 'git' 'kmod' 'inetutils' 'dtc' 'python3' 'libelf' 'xmlto' 'docbook-xsl')
+makedepends=('bc' 'git' 'kmod' 'inetutils' 'dtc' 'python3' 'libelf' 'xmlto' 'docbook-xsl' 'rust' 'rust-src' 'rust-bindgen' 'clang')
 options=('!strip')
 _dtbfile='qcom/sm8150-xiaomi-nabu.dtb'
 
@@ -39,6 +39,10 @@ prepare() {
 
   make ARCH=arm64 nabu_defconfig
   make ARCH=arm64 olddefconfig
+  grep -q '^CONFIG_ANDROID_BINDER_IPC_RUST=y$' .config || {
+    echo "Rust binder got dropped from .config" >&2
+    exit 1
+  }
 }
 
 build() {

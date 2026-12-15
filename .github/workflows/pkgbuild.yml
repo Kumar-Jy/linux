@@ -71,7 +71,7 @@ jobs:
               pacman-key --init
               pacman-key --populate archlinuxarm
               pacman -Syu --noconfirm
-              pacman -S --noconfirm base-devel git bc python3 xmlto docbook-xsl kmod inetutils dtc systemd-ukify libelf
+              pacman -S --noconfirm base-devel git bc python3 xmlto docbook-xsl kmod inetutils dtc systemd-ukify libelf rust rust-src rust-bindgen clang
               useradd -m builder
               echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
               git config --system --add safe.directory "*"
@@ -91,7 +91,7 @@ jobs:
         if: matrix.distro == 'ubuntu'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev libdw-dev debhelper dpkg-dev device-tree-compiler kmod cpio rsync
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev libdw-dev debhelper dpkg-dev device-tree-compiler kmod cpio rsync rustc-1.85 rust-1.85-src bindgen-0.71 clang
 
       - name: Build package (Ubuntu)
         if: matrix.distro == 'ubuntu'
@@ -100,9 +100,17 @@ jobs:
           version="${{ steps.pkg.outputs.version }}"
           mkdir -p pkg-out
           echo "::group::Building .deb (Ubuntu, branch $branch)..."
+          export PATH="/usr/lib/rust-1.85/bin:$PATH"
+          export RUST_LIB_SRC="/usr/src/rustc-$(rustc --version | cut -d' ' -f2)/library"
           export DTC_FLAGS="-@"
           export LOCALVERSION=""
           make ARCH=arm64 nabu_defconfig
+          if [[ "$branch" == *"7.4"* || "$branch" == *"74"* ]]; then
+            grep -q '^CONFIG_ANDROID_BINDER_IPC_RUST=y$' .config || {
+              echo "Rust binder got dropped from .config" >&2
+              exit 1
+            }
+          fi
           make ARCH=arm64 LOCALVERSION="" -j$(nproc) Image Image.gz modules dtbs
           make ARCH=arm64 LOCALVERSION="" DPKG_FLAGS="-d" KDEB_PKGVERSION="$version" -j$(nproc) bindeb-pkg
           find .. -maxdepth 1 -name "*.deb" -exec mv -v {} pkg-out/ \;
@@ -132,12 +140,18 @@ jobs:
               dnf install -y --setopt=install_weak_deps=False --skip-unavailable \
                 gcc make bc bison flex openssl openssl-devel perl perl-devel \
                 elfutils-libelf-devel elfutils-devel dwarves \
-                dtc rpm-build kmod cpio git rsync diffutils findutils tar hostname python3 binutils
+                dtc rpm-build kmod cpio git rsync diffutils findutils tar hostname python3 binutils rust rust-src bindgen-cli clang
               export KBUILD_BUILD_USER=builder
               export KBUILD_BUILD_HOST=fedora-build
               export DTC_FLAGS="-@"
               export LOCALVERSION=""
               make ARCH=arm64 nabu_defconfig
+              if [[ "${{ github.ref_name }}" == *"7.4"* || "${{ github.ref_name }}" == *"74"* ]]; then
+                grep -q '^CONFIG_ANDROID_BINDER_IPC_RUST=y$' .config || {
+                  echo "Rust binder got dropped from .config" >&2
+                  exit 1
+                }
+              fi
               make ARCH=arm64 LOCALVERSION="" -j$(nproc) Image Image.gz modules dtbs
               make ARCH=arm64 LOCALVERSION="" RPMOPTS="--nodeps" -j$(nproc) binrpm-pkg
               mkdir -p /output
