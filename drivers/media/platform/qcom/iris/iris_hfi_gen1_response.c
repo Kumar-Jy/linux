@@ -36,6 +36,9 @@ static void iris_hfi_gen1_read_changed_params(struct iris_inst *inst,
 	struct v4l2_ctrl *ctrl;
 	u32 full_range, ptype;
 
+	if (inst->m2m_ctx_released)
+		return;
+
 	do {
 		ptype = *((u32 *)data_ptr);
 		switch (ptype) {
@@ -380,6 +383,9 @@ static void iris_hfi_gen1_session_etb_done(struct iris_inst *inst, void *packet)
 	struct iris_buffer *buf = NULL;
 	bool found = false;
 
+	if (inst->m2m_ctx_released)
+		return;
+
 	/* EOS buffer sent via drain won't be in v4l2 buffer list */
 	if (pkt->packet_buffer == 0xdeadb000)
 		return;
@@ -437,6 +443,9 @@ static void iris_hfi_gen1_session_ftb_done(struct iris_inst *inst, void *packet)
 	u64 timestamp_us = 0;
 	bool found = false;
 	u32 flags = 0;
+
+	if (inst->m2m_ctx_released)
+		return;
 
 	if (inst->domain == DECODER) {
 		timestamp_hi = uncom_pkt->time_stamp_hi;

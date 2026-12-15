@@ -338,10 +338,22 @@ int iris_close(struct file *filp)
 {
 	struct iris_inst *inst = iris_get_inst(filp);
 
+	/*
+	 * The instance stays on core->instances until iris_remove_session()
+	 * below, so the IRQ thread can still find it and run a response
+	 * handler. Those handlers take inst->lock, hence set the flag under
+	 * the same lock before releasing the controls and context: from then
+	 * on they know teardown has started and leave them alone.
+	 */
+	mutex_lock(&inst->lock);
+	inst->m2m_ctx_released = true;
+	mutex_unlock(&inst->lock);
+
 	v4l2_ctrl_handler_free(&inst->ctrl_handler);
 	v4l2_m2m_ctx_release(inst->m2m_ctx);
 	v4l2_m2m_release(inst->m2m_dev);
 	mutex_lock(&inst->lock);
+	inst->m2m_ctx = NULL;
 	iris_session_close(inst);
 	iris_inst_change_state(inst, IRIS_INST_DEINIT);
 	iris_v4l2_fh_deinit(inst, filp);
