@@ -100,9 +100,9 @@ jobs:
           version="${{ steps.pkg.outputs.version }}"
           mkdir -p pkg-out
           echo "::group::Building .deb (Ubuntu, branch $branch)..."
-          export PATH="/usr/lib/rust-1.85/bin:$PATH"
           export RUSTC="/usr/lib/rust-1.85/bin/rustc"
           export BINDGEN="$(dpkg -L bindgen-0.71 | grep -m1 '/bin/')"
+          export PATH="/usr/lib/rust-1.85/bin:$(dirname "$BINDGEN"):$PATH"
           export RUST_LIB_SRC="/usr/src/rustc-$("$RUSTC" --version | cut -d' ' -f2)/library"
           echo "RUSTC=$RUSTC BINDGEN=$BINDGEN RUST_LIB_SRC=$RUST_LIB_SRC"
           export DTC_FLAGS="-@"
