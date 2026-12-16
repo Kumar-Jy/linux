@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       upload_release:
-        description: 'Upload the built package to a GitHub Release (tag includes kernel version)'
+        description: 'Upload the built package to a GitHub Release (stable and RC tracks)'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -175,7 +175,7 @@ jobs:
 
   release:
     name: Release ${{ github.ref_name }}
-    if: ${{ inputs.upload_release == true && !contains(github.ref_name, '7.4') }}
+    if: ${{ inputs.upload_release == true }}
     needs: build
     runs-on: ubuntu-24.04-arm
     env:
