@@ -20,6 +20,7 @@
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
+#include <linux/workqueue.h>
 
 #include "qcom_bms.h"
 
@@ -132,6 +133,9 @@ enum ln8000_adc_hib_delay {
 /* Cooldown after a reverse-current trip before re-enabling direct charge. */
 #define LN8000_DC_BACKOFF_MS 10000
 
+/* Safety-net poll interval while the hardware IRQ cannot be relied on. */
+#define LN8000_POLL_INTERVAL_MS 5000
+
 struct ln8000_pdata {
 	u32 bat_ovp_th; /* uV */
 	u32 bus_ovp_th; /* uV */
@@ -163,6 +167,7 @@ struct ln8000_info {
 	bool chg_en;
 	bool rcp_en;
 	unsigned long dc_backoff_until;
+	struct delayed_work status_dwork;
 };
 
 static int ln8000_read(struct ln8000_info *info, u8 reg, unsigned int *val)
@@ -367,6 +372,15 @@ static int ln8000_get_adc_data(struct ln8000_info *info, unsigned int ch,
 	return 0;
 }
 
+static unsigned int ln8000_sys_sts_opmode(unsigned int sys_sts)
+{
+	if (sys_sts & LN8000_MASK_STANDBY_STS)
+		return LN8000_OPMODE_STANDBY;
+	if (sys_sts & LN8000_MASK_SWITCHING_ENABLED)
+		return LN8000_OPMODE_SWITCHING;
+	return LN8000_OPMODE_UNKNOWN;
+}
+
 static int ln8000_check_status(struct ln8000_info *info)
 {
 	u8 val[4];
@@ -393,6 +407,15 @@ static int ln8000_check_status(struct ln8000_info *info)
 	}
 	info->iin_oc = val[3] & LN8000_MASK_IIN_OC_DETECTED;
 
+	/*
+	 * Refresh the cached operating mode from SYS_STS.  Without this the
+	 * cache stayed SWITCHING forever when the chip fell back to standby
+	 * (e.g. VBUS disappeared), so online/status kept reporting a charger.
+	 */
+	WRITE_ONCE(info->op_mode, ln8000_sys_sts_opmode(val[0]));
+	if (READ_ONCE(info->op_mode) == LN8000_OPMODE_STANDBY)
+		WRITE_ONCE(info->chg_en, false);
+
 	mutex_unlock(&info->lock);
 
 	if (clear_latched) {
@@ -407,6 +430,28 @@ static int ln8000_check_status(struct ln8000_info *info)
 	return 0;
 }
 
+static void ln8000_status_work(struct work_struct *work)
+{
+	struct ln8000_info *info =
+		container_of(to_delayed_work(work), struct ln8000_info,
+			     status_dwork);
+	bool was_online = READ_ONCE(info->chg_en) &&
+			  READ_ONCE(info->op_mode) == LN8000_OPMODE_SWITCHING;
+	bool online;
+	int ret;
+
+	ret = ln8000_check_status(info);
+	if (!ret) {
+		online = READ_ONCE(info->chg_en) &&
+			 READ_ONCE(info->op_mode) == LN8000_OPMODE_SWITCHING;
+		if (online != was_online)
+			qcom_bms_notify_changed(info->dev);
+	}
+
+	queue_delayed_work(system_freezable_wq, &info->status_dwork,
+			   msecs_to_jiffies(LN8000_POLL_INTERVAL_MS));
+}
+
 static int ln8000_enable_rcp(struct ln8000_info *info, bool en)
 {
 	WRITE_ONCE(info->rcp_en, en);
@@ -417,7 +462,6 @@ static int ln8000_enable_rcp(struct ln8000_info *info, bool en)
 
 static int ln8000_update_opmode(struct ln8000_info *info)
 {
-	unsigned int op_mode;
 	unsigned int val;
 	int ret;
 
@@ -425,14 +469,7 @@ static int ln8000_update_opmode(struct ln8000_info *info)
 	if (ret < 0)
 		return ret;
 
-	if (val & LN8000_MASK_STANDBY_STS)
-		op_mode = LN8000_OPMODE_STANDBY;
-	else if (val & LN8000_MASK_SWITCHING_ENABLED)
-		op_mode = LN8000_OPMODE_SWITCHING;
-	else
-		op_mode = LN8000_OPMODE_UNKNOWN;
-
-	WRITE_ONCE(info->op_mode, op_mode);
+	WRITE_ONCE(info->op_mode, ln8000_sys_sts_opmode(val));
 
 	return 0;
 }
@@ -781,8 +818,14 @@ static irqreturn_t ln8000_irq_handler(int irq, void *data)
 	unsigned int int_reg;
 	unsigned int int_msk;
 	unsigned int masked;
+	unsigned int old_op_mode;
+	bool old_chg_en;
+	bool state_changed;
 	int resume_ret;
 	int ret;
+
+	old_op_mode = READ_ONCE(info->op_mode);
+	old_chg_en = READ_ONCE(info->chg_en);
 
 	/* Pause interrupt updates while reading the latched status. */
 	ret = ln8000_update(info, LN8000_REG_TIMER_CTRL, BIT(0), BIT(0));
@@ -807,6 +850,9 @@ static irqreturn_t ln8000_irq_handler(int irq, void *data)
 	ret = ln8000_check_status(info);
 	if (ret < 0)
 		goto out_reschedule;
+
+	state_changed = old_op_mode != READ_ONCE(info->op_mode) ||
+			old_chg_en != READ_ONCE(info->chg_en);
 
 	/* Any fault must stop direct charging immediately. */
 	if (masked & (LN8000_MASK_FAULT_INT | LN8000_MASK_TEMP_INT |
@@ -848,7 +894,7 @@ static irqreturn_t ln8000_irq_handler(int irq, void *data)
 	 * the PMIC charger via the USBIN handover).  Was the periodic monitor's
 	 * job; event-driven here.
 	 */
-	if (masked & LN8000_MASK_MODE_INT)
+	if ((masked & LN8000_MASK_MODE_INT) || state_changed)
 		qcom_bms_notify_changed(info->dev);
 
 out_reschedule:
@@ -964,6 +1010,7 @@ static int ln8000_probe(struct i2c_client *client)
 
 	info->dev = dev;
 	mutex_init(&info->lock);
+	INIT_DELAYED_WORK(&info->status_dwork, ln8000_status_work);
 
 	ln8000_parse_dt(info);
 
@@ -998,6 +1045,9 @@ static int ln8000_probe(struct i2c_client *client)
 		return dev_err_probe(dev, ret,
 				     "failed to register with qcom_bms\n");
 
+	queue_delayed_work(system_freezable_wq, &info->status_dwork,
+			   msecs_to_jiffies(LN8000_POLL_INTERVAL_MS));
+
 	return 0;
 }
 
@@ -1005,6 +1055,7 @@ static void ln8000_remove(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
+	cancel_delayed_work_sync(&info->status_dwork);
 	if (READ_ONCE(info->chg_en))
 		ln8000_enable_charging(info, false);
 	qcom_bms_unregister_charger(&client->dev);
@@ -1014,6 +1065,7 @@ static void ln8000_shutdown(struct i2c_client *client)
 {
 	struct ln8000_info *info = i2c_get_clientdata(client);
 
+	cancel_delayed_work_sync(&info->status_dwork);
 	ln8000_enable_charging(info, false);
 }
 
