@@ -178,6 +178,7 @@ struct pmic_typec_port {
 
 	int				cc;
 	bool				debouncing_cc;
+	bool				cc_event_pending;
 	struct delayed_work		cc_debounce_dwork;
 
 	spinlock_t			lock;	/* Register atomicity */
@@ -224,19 +225,33 @@ static void qcom_pmic_typec_port_cc_debounce(struct work_struct *work)
 	struct pmic_typec_port *pmic_typec_port =
 		container_of(work, struct pmic_typec_port, cc_debounce_dwork.work);
 	unsigned long flags;
+	bool cc_event_pending;
 
 	spin_lock_irqsave(&pmic_typec_port->lock, flags);
 	pmic_typec_port->debouncing_cc = false;
+	cc_event_pending = pmic_typec_port->cc_event_pending;
+	pmic_typec_port->cc_event_pending = false;
 	spin_unlock_irqrestore(&pmic_typec_port->lock, flags);
 
-	dev_dbg(pmic_typec_port->dev, "Debounce cc complete\n");
+	dev_dbg(pmic_typec_port->dev, "Debounce cc complete (pending=%d)\n",
+		cc_event_pending);
+
+	/*
+	 * CC/attach IRQs that arrived while debouncing were remembered rather
+	 * than dropped.  Notify TCPM now that get_cc() can report the new state.
+	 */
+	if (cc_event_pending && pmic_typec_port->tcpm_port) {
+		dev_dbg(pmic_typec_port->dev,
+			"CC/attach change after debounce\n");
+		tcpm_cc_change(pmic_typec_port->tcpm_port);
+	}
 }
 
 static irqreturn_t pmic_typec_port_isr(int irq, void *dev_id)
 {
 	struct pmic_typec_port_irq_data *irq_data = dev_id;
 	struct pmic_typec_port *pmic_typec_port = irq_data->pmic_typec_port;
-	u32 misc_stat;
+	u32 misc_stat = 0;
 	bool vbus_change = false;
 	bool cc_change = false;
 	unsigned long flags;
@@ -256,7 +271,9 @@ static irqreturn_t pmic_typec_port_isr(int irq, void *dev_id)
 		break;
 	case PMIC_TYPEC_CC_STATE_IRQ:
 	case PMIC_TYPEC_ATTACH_DETACH_IRQ:
-		if (!pmic_typec_port->debouncing_cc)
+		if (pmic_typec_port->debouncing_cc)
+			pmic_typec_port->cc_event_pending = true;
+		else
 			cc_change = true;
 		break;
 	}
@@ -264,11 +281,17 @@ static irqreturn_t pmic_typec_port_isr(int irq, void *dev_id)
 done:
 	spin_unlock_irqrestore(&pmic_typec_port->lock, flags);
 
-	if (vbus_change)
+	if (vbus_change) {
+		dev_dbg(pmic_typec_port->dev, "VBUS change irq, misc=0x%08x\n",
+			misc_stat);
 		tcpm_vbus_change(pmic_typec_port->tcpm_port);
+	}
 
-	if (cc_change)
+	if (cc_change) {
+		dev_dbg(pmic_typec_port->dev,
+			"CC/attach change irq, misc=0x%08x\n", misc_stat);
 		tcpm_cc_change(pmic_typec_port->tcpm_port);
+	}
 
 	return IRQ_HANDLED;
 }
