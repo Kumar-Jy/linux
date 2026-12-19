@@ -296,11 +296,11 @@ static int iris_hfi_gen1_session_open(struct iris_inst *inst)
 		return ret;
 
 	/*
-	 * Venus Gen1 firmware (SM8150/SM8250) sets bRequiresExtradata=1 for VP9
-	 * in vpxDec_Initialize().  vDec_FillThisBuffer() checks:
+	 * Venus Gen1 firmware (SM8150/SM8250) sets bRequiresExtradata=1 for
+	 * VP8/VP9 in vpxDec_Initialize().  vDec_FillThisBuffer() checks:
 	 *   cmp extradata_buffer, bRequiresExtradata  (1)
 	 *   bcc -> "Buffer validation failed"
-	 * so every HFI_CMD_SESSION_FILL_BUFFER for VP9 must carry a valid,
+	 * so every HFI_CMD_SESSION_FILL_BUFFER for VP8/VP9 must carry a valid,
 	 * 4096-aligned DMA address.  Allocate a 16 KB coherent buffer now and
 	 * keep it alive for the entire session.
 	 */
@@ -314,13 +314,13 @@ static int iris_hfi_gen1_session_open(struct iris_inst *inst)
 						   &inst->extradata_da, GFP_KERNEL);
 			if (!inst->extradata_kvaddr) {
 				dev_err(inst->core->dev,
-					"Iris1: failed to alloc VP9 extradata buffer\n");
+					"Iris1: failed to alloc VP8/VP9 extradata buffer\n");
 				inst->extradata_da   = 0;
 				inst->extradata_size = 0;
 				return -ENOMEM;
 			}
 			dev_dbg(inst->core->dev,
-				"Iris1: VP9 extradata buf da=%pad size=%zu\n",
+				"Iris1: VP8/VP9 extradata buf da=%pad size=%zu\n",
 				&inst->extradata_da, inst->extradata_size);
 		}
 	}

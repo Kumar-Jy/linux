@@ -47,6 +47,12 @@ static const struct iris_firmware_desc iris_vpu20_p4_gen1_desc = {
 static const u32 iris_fmts_vpu2_dec[] = {
 	V4L2_PIX_FMT_H264,
 	V4L2_PIX_FMT_HEVC,
+	V4L2_PIX_FMT_VP9,
+};
+
+static const u32 iris_fmts_vpu2_legacy_dec[] = {
+	V4L2_PIX_FMT_H264,
+	V4L2_PIX_FMT_HEVC,
 	V4L2_PIX_FMT_VP8,
 	V4L2_PIX_FMT_VP9,
 };
@@ -159,8 +165,8 @@ const struct iris_platform_data sm8150_data = {
 	.opp_clk_tbl = sm8150_opp_clk_table,
 	/* Upper bound of DMA address range */
 	.dma_mask = 0xe0000000 - 1,
-	.inst_iris_fmts = iris_fmts_vpu2_dec,
-	.inst_iris_fmts_size = ARRAY_SIZE(iris_fmts_vpu2_dec),
+	.inst_iris_fmts = iris_fmts_vpu2_legacy_dec,
+	.inst_iris_fmts_size = ARRAY_SIZE(iris_fmts_vpu2_legacy_dec),
 	.inst_caps = &platform_inst_cap_vpu2,
 	.tz_cp_config_data = tz_cp_config_vpu2,
 	.tz_cp_config_data_size = ARRAY_SIZE(tz_cp_config_vpu2),

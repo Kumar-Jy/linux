@@ -750,7 +750,7 @@ u32 hfi_buffer_line_vp8d(u32 frame_width, u32 frame_height, bool is_opb, u32 num
 	if (is_opb)
 		vpss_lb_size = size_vpss_lb(frame_width, frame_height);
 
-	return _lb_size + vpss_lb_size + 4096;
+	return _lb_size + vpss_lb_size;
 }
 
 static inline
