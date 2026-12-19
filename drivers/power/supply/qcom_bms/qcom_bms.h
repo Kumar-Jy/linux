@@ -51,10 +51,13 @@ struct qcom_bms_charger_ops {
 	int (*get_health)(void *priv, int *health);
 
 	/*
-	 * true  -> allow PMIC USBIN charging
-	 * false -> suspend PMIC USBIN so direct charger can take over
+	 * Suspend the USB input path when the direct charger takes over.
+	 * This is separate from inhibiting battery charging.
 	 */
 	int (*set_usbin_suspend)(void *priv, bool suspend);
+
+	/* PMIC only: leave system input power available during a hold. */
+	int (*set_charge_hold)(void *priv, bool hold);
 
 	/* Inform the charger whether all required batteries are authentic. */
 	int (*set_authenticated)(void *priv, bool authenticated);
