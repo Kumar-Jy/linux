@@ -227,6 +227,9 @@ struct smb_chip {
 
 	u32 constant_charge_current_max_ua;
 	bool authenticated;
+	struct mutex hold_lock;
+	bool restore_charge;
+	bool stopping;
 	u32 voltage_max_design_uv;
 	unsigned int apsd_retries;
 };
@@ -439,6 +442,45 @@ static int smb_get_input_current_limit(void *priv, int *val)
 
 	*val = (int)limit;
 	return 0;
+}
+
+/* Do not touch USBIN, input limits, float voltage or fault handling. */
+static int smb_set_charge_hold(void *priv, bool hold)
+{
+	struct smb_chip *chip = priv;
+	unsigned int cmd;
+	int ret;
+
+	guard(mutex)(&chip->hold_lock);
+	if (chip->stopping)
+		return -ESHUTDOWN;
+
+	if (!hold && !chip->restore_charge)
+		return 0;
+
+	if (hold) {
+		ret = regmap_read(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
+				  &cmd);
+		if (ret)
+			return ret;
+		if (!(cmd & CHARGING_ENABLE_CMD_BIT))
+			return 0;
+		/* A failed write can still have reached the PMIC. */
+		chip->restore_charge = true;
+	}
+
+	ret = regmap_update_bits(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
+				 CHARGING_ENABLE_CMD_BIT,
+				 hold ? 0 : CHARGING_ENABLE_CMD_BIT);
+	if (!ret)
+		ret = regmap_read(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
+				  &cmd);
+	if (!ret && !!(cmd & CHARGING_ENABLE_CMD_BIT) == hold)
+		ret = -EIO;
+	if (!ret && !hold)
+		chip->restore_charge = false;
+
+	return ret;
 }
 
 static int smb_set_usbin_suspend(void *priv, bool suspend)
@@ -671,6 +713,7 @@ static const struct qcom_bms_charger_ops smb_charger_ops = {
 	.get_input_current_limit = smb_get_input_current_limit,
 	.get_usb_type = smb_apsd_get_charger_type,
 	.get_health = smb_get_prop_health,
+	.set_charge_hold = smb_set_charge_hold,
 	.set_usbin_suspend = smb_set_usbin_suspend,
 	.set_authenticated = smb_set_authenticated,
 };
@@ -869,6 +912,7 @@ static int smb_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	chip->dev = &pdev->dev;
+	mutex_init(&chip->hold_lock);
 
 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chip->regmap)
@@ -961,9 +1005,22 @@ static int smb_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static void smb_shutdown(struct platform_device *pdev)
+{
+	struct smb_chip *chip = platform_get_drvdata(pdev);
+
+	guard(mutex)(&chip->hold_lock);
+	chip->stopping = true;
+	if (chip->restore_charge &&
+	    regmap_update_bits(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
+			       CHARGING_ENABLE_CMD_BIT, CHARGING_ENABLE_CMD_BIT))
+		dev_err(chip->dev, "failed to release charge hold at shutdown\n");
+}
+
 static void smb_remove(struct platform_device *pdev)
 {
 	qcom_bms_unregister_charger(&pdev->dev);
+	smb_shutdown(pdev);
 }
 
 static const struct of_device_id smb_match_id_table[] = {
@@ -976,6 +1033,7 @@ MODULE_DEVICE_TABLE(of, smb_match_id_table);
 static struct platform_driver qcom_spmi_smb5 = {
 	.probe = smb_probe,
 	.remove = smb_remove,
+	.shutdown = smb_shutdown,
 	.driver = {
 		.name = "qcom-smb5-charger",
 		.of_match_table = smb_match_id_table,
