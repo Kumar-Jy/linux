@@ -47,6 +47,7 @@ static const struct iris_firmware_desc iris_vpu20_p4_gen1_desc = {
 static const u32 iris_fmts_vpu2_dec[] = {
 	V4L2_PIX_FMT_H264,
 	V4L2_PIX_FMT_HEVC,
+	V4L2_PIX_FMT_VP8,
 	V4L2_PIX_FMT_VP9,
 };
 
