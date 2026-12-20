@@ -813,10 +813,13 @@ static bool qcom_bms_apply_limits(struct qcom_bms_info *info,
 		 qcom_bms_charger_is_online(direct);
 	if (online && end < 100 && fg->ops && fg->ops->get_capacity &&
 	    fg->ops->get_voltage) {
-		if (fg->ops->get_capacity(fg->priv, &soc))
+		if (fg->ops->get_capacity(fg->priv, &soc) ||
+		    fg->ops->get_voltage(fg->priv, &uv)) {
+			if (info->charge_held || info->pump_stop_pending)
+				return true;
 			soc = -1;
-		if (fg->ops->get_voltage(fg->priv, &uv))
 			uv = 0;
+		}
 	}
 
 	hold = qcom_bms_want_hold(start, end, soc, uv, online,
