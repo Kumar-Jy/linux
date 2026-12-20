@@ -1,6 +1,7 @@
 2026-12-20 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.3.10-0:
 	- Linux: merge upstream stable Linux 7.3.10 (v7.3.10), picking up fixes across qcom-geni SPI/I2C, slimbus, fastrpc, wcd934x, power supply, and core subsystems
+	- Power: add battery charge_control_start/end_threshold support (75/100 default) with SMB5/LN8000 charge hold and plug-in status settle refresh on qcom-battery (Xiaomi Pad 5)
 	- Iris: enable VP8 hardware decode on SM8150 legacy VPU5 (scoped to sm8150_data)
 	- Iris: fix V4L2 encoder S_PARM frame-rate handling (drop operating_rate), runtime PM resume reference imbalance, timestamp metadata OOB read, and OPP constraint release on power-on failure
 	- Packaging: bump linux-nabu to 7.3.10-0 (kernel release 7.3.10-0-krjy)
