@@ -213,6 +213,9 @@ struct smb_init_register {
  * @usb_in_v_chan:	USB_IN voltage measurement channel
  * @constant_charge_current_max_ua: maximum fast charge current from battery DT
  * @authenticated: all required battery authenticators have passed
+ * @hold_lock:	Serializes charge-hold state and PMIC enable bit updates
+ * @restore_charge: Tracks whether PMIC charging was held and needs restore
+ * @stopping:	Set on shutdown/remove to reject further charge-hold calls
  * @voltage_max_design_uv:	maximum battery voltage from battery DT
  */
 struct smb_chip {
