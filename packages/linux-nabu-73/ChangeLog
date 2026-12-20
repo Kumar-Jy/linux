@@ -1,3 +1,10 @@
+2026-12-20 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.3.10-0:
+	- Linux: merge upstream stable Linux 7.3.10 (v7.3.10), picking up fixes across qcom-geni SPI/I2C, slimbus, fastrpc, wcd934x, power supply, and core subsystems
+	- Iris: enable VP8 hardware decode on SM8150 legacy VPU5 (scoped to sm8150_data)
+	- Iris: fix V4L2 encoder S_PARM frame-rate handling (drop operating_rate), runtime PM resume reference imbalance, timestamp metadata OOB read, and OPP constraint release on power-on failure
+	- Packaging: bump linux-nabu to 7.3.10-0 (kernel release 7.3.10-0-krjy)
+
 2026-12-15 Kumarjy <kumrjy1@gmail.com>
 	* 7.3.9-0:
 	- Linux: merge upstream stable Linux 7.3.9 (v7.3.9), picking up fixes across networking, USB, GPU, NVMe, ntfs and xfrm
