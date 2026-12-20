@@ -136,12 +136,23 @@ struct qcom_bms_info {
 	bool authenticated;
 
 	struct delayed_work status_work;
+	struct delayed_work settle_work;
+	bool settle_again;
+	bool refresh_battery;
 
 	/* tcpm source psy (CC-driven attach/detach) drives direct-charge control. */
 	struct notifier_block psy_nb;
 	struct power_supply *tcpm_psy;
 	struct device_node *tcpm_np;
 	bool pmic_usbin_suspended;
+
+	/* Thresholds under ops_lock. Only status_work changes hold state. */
+	int charge_start;
+	int charge_end;
+	bool charge_held;
+	bool pump_stop_pending;
+	bool release_pending;
+	bool ready;
 
 	/* Jiffies of the last tcpm online=1 report, used for the sticky window during direct charge */
 	unsigned long cc_online_last;
@@ -234,6 +245,14 @@ static int qcom_bms_psy_get_property(struct power_supply *psy,
 
 	mutex_lock(&info->ops_lock);
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
+		val->intval = info->charge_start;
+		mutex_unlock(&info->ops_lock);
+		return 0;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
+		val->intval = info->charge_end;
+		mutex_unlock(&info->ops_lock);
+		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
 		val->intval = info->status;
 		mutex_unlock(&info->ops_lock);
@@ -371,6 +390,34 @@ static int qcom_bms_psy_get_property(struct power_supply *psy,
 	return ret;
 }
 
+/* Keep a reserve even if userspace requests an unusually low target. */
+static bool qcom_bms_valid_limits(int start, int end)
+{
+	/* Zero disables the separate restart threshold, not the reserve. */
+	return (start == 0 || start >= 20) && start < end &&
+	       end > 20 && end <= 100;
+}
+
+static int qcom_bms_set_threshold(struct qcom_bms_info *info, bool upper, int value)
+{
+	guard(mutex)(&info->ops_lock);
+	if (!info->ready || !of_machine_is_compatible("xiaomi,nabu"))
+		return -ENODEV;
+
+	if (!qcom_bms_valid_limits(upper ? info->charge_start : value,
+				   upper ? value : info->charge_end))
+		return -EINVAL;
+
+	if (upper)
+		info->charge_end = value;
+	else
+		info->charge_start = value;
+
+	mod_delayed_work(system_freezable_wq, &info->status_work, 0);
+	power_supply_changed(info->bms_psy);
+	return 0;
+}
+
 static int qcom_bms_psy_set_property(struct power_supply *psy,
 				     enum power_supply_property psp,
 				     const union power_supply_propval *val)
@@ -378,6 +425,12 @@ static int qcom_bms_psy_set_property(struct power_supply *psy,
 	struct qcom_bms_info *info = power_supply_get_drvdata(psy);
 	struct qcom_bms_fg_ref fg = {};
 	int ret;
+
+	if (psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD ||
+	    psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD)
+		return qcom_bms_set_threshold(info,
+			psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
+			val->intval);
 
 	mutex_lock(&info->ops_lock);
 	if (!qcom_bms_fg_acquire_locked(info, &fg)) {
@@ -406,6 +459,10 @@ static int qcom_bms_psy_property_is_writeable(struct power_supply *psy,
 	struct qcom_bms_info *info = power_supply_get_drvdata(psy);
 	int ret;
 
+	if (psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD ||
+	    psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD)
+		return of_machine_is_compatible("xiaomi,nabu");
+
 	mutex_lock(&info->ops_lock);
 	if (!info->fg.ops) {
 		mutex_unlock(&info->ops_lock);
@@ -422,6 +479,8 @@ static int qcom_bms_psy_property_is_writeable(struct power_supply *psy,
 static const enum power_supply_property qcom_bms_psy_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_AUTHENTIC,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_CAPACITY,
 	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
@@ -601,8 +660,11 @@ static void qcom_bms_update_status(struct qcom_bms_info *info)
 	bool charge_done;
 	bool input_present;
 	bool changed;
+	bool refresh;
 
 	mutex_lock(&info->ops_lock);
+	refresh = info->refresh_battery;
+	info->refresh_battery = false;
 	have_fg = qcom_bms_fg_acquire_locked(info, &fg);
 	have_pmic = qcom_bms_charger_acquire_locked(&info->pmic_chg, &pmic);
 	have_direct =
@@ -681,10 +743,11 @@ static void qcom_bms_update_status(struct qcom_bms_info *info)
 	if (have_fg)
 		qcom_bms_fg_release(info, &fg);
 
-	if (changed) {
+	/* CURRENT_NOW can change sign after STATUS has already changed. */
+	if (changed || refresh)
 		power_supply_changed(info->bms_psy);
+	if (changed)
 		power_supply_changed(info->usb_psy);
-	}
 }
 
 /* tcpm source psy changed (CC attach/detach) -> re-evaluate direct charge. */
@@ -700,6 +763,121 @@ static int qcom_bms_psy_notifier(struct notifier_block *nb, unsigned long event,
 		mod_delayed_work(system_freezable_wq, &info->status_work, 0);
 
 	return NOTIFY_OK;
+}
+
+/* Upper limit 100 delegates normal termination to the existing drivers. */
+static bool qcom_bms_want_hold(int start, int end, int soc, int uv,
+			       bool online, bool held)
+{
+	if (!online || end == 100 || soc < 0 || soc > 100 ||
+	    uv < QCOM_BMS_DC_DISABLE_BELOW_UV)
+		return false;
+
+	/* With no restart threshold, resume as soon as SOC drops below end. */
+	if (!start || !held)
+		return soc >= end;
+
+	return soc > start;
+}
+
+/*
+ * Called only from status_work, with referenced backends, without ops_lock.
+ * Return true to skip normal direct-charge control, including while the
+ * PMIC is inhibited but the pump has not acknowledged standby yet.
+ */
+static bool qcom_bms_apply_limits(struct qcom_bms_info *info,
+				  struct qcom_bms_charger_ref *pmic,
+				  struct qcom_bms_charger_ref *direct,
+				  struct qcom_bms_fg_ref *fg, bool cc_online)
+{
+	bool online, hold;
+	int start, end, ret;
+	int soc = -1, uv = 0;
+
+	mutex_lock(&info->ops_lock);
+	start = info->charge_start;
+	end = info->charge_end;
+	mutex_unlock(&info->ops_lock);
+	if (end == 100 && !info->release_pending)
+		return false;
+
+	if (!pmic->ops || !pmic->ops->set_charge_hold) {
+		/* The departing backend owns restoration of its enable bit. */
+		info->charge_held = false;
+		info->pump_stop_pending = false;
+		info->release_pending = false;
+		return false;
+	}
+
+	online = cc_online || qcom_bms_charger_is_online(pmic) ||
+		 qcom_bms_charger_is_online(direct);
+	if (online && end < 100 && fg->ops && fg->ops->get_capacity &&
+	    fg->ops->get_voltage) {
+		if (fg->ops->get_capacity(fg->priv, &soc))
+			soc = -1;
+		if (fg->ops->get_voltage(fg->priv, &uv))
+			uv = 0;
+	}
+
+	hold = qcom_bms_want_hold(start, end, soc, uv, online,
+				  info->charge_held || info->pump_stop_pending);
+	if (!hold)
+		goto release;
+
+	/* Block PMIC charging before bringing its input back for system load. */
+	info->release_pending = true;
+	ret = pmic->ops->set_charge_hold(pmic->priv, true);
+	if (ret)
+		goto failed;
+	if (info->pmic_usbin_suspended || (cc_online && !info->cc_was_online)) {
+		if (!pmic->ops->set_usbin_suspend) {
+			ret = -EOPNOTSUPP;
+			goto failed;
+		}
+		ret = pmic->ops->set_usbin_suspend(pmic->priv, false);
+		if (ret)
+			goto failed;
+		info->pmic_usbin_suspended = false;
+	}
+
+	/* ONLINE may be false during a transient even with the pump armed. */
+	if (direct->ops && (!info->charge_held ||
+			    qcom_bms_charger_is_online(direct))) {
+		if (direct->ops->set_charging_enabled)
+			ret = direct->ops->set_charging_enabled(direct->priv, false);
+		else
+			ret = -EOPNOTSUPP;
+		if (ret) {
+			/* Do not re-enable either path on an uncertain stop. */
+			dev_warn_ratelimited(info->dev,
+					     "pump standby failed: %d, retrying\n", ret);
+			info->charge_held = false;
+			info->pump_stop_pending = true;
+			return true;
+		}
+	}
+
+	info->pump_stop_pending = false;
+	info->charge_held = true;
+	return true;
+
+failed:
+	dev_warn_ratelimited(info->dev, "charge hold failed: %d\n", ret);
+	/* A failed PMIC recheck does not resolve an earlier pump error. */
+	if (info->pump_stop_pending)
+		return true;
+release:
+	info->pump_stop_pending = false;
+	info->charge_held = false;
+	if (info->release_pending) {
+		ret = pmic->ops->set_charge_hold(pmic->priv, false);
+		if (ret)
+			dev_warn_ratelimited(info->dev,
+					     "charge release failed: %d\n", ret);
+		else
+			info->release_pending = false;
+	}
+	return false;
 }
 
 /*
@@ -734,15 +912,26 @@ static void qcom_bms_evaluate_direct_charge(struct qcom_bms_info *info)
 	/* tcpm not probed yet; the psy notifier re-triggers us when it
 	 * registers.  cc_online stays false (safe).
 	 */
-	if (!info->tcpm_psy)
-		return;
-
 	mutex_lock(&info->ops_lock);
 	have_direct =
 		qcom_bms_charger_acquire_locked(&info->direct_chg, &direct);
 	have_pmic = qcom_bms_charger_acquire_locked(&info->pmic_chg, &pmic);
 	have_fg = qcom_bms_fg_acquire_locked(info, &fg);
 	mutex_unlock(&info->ops_lock);
+
+	if (info->tcpm_psy) {
+		ret = power_supply_get_property(info->tcpm_psy,
+						POWER_SUPPLY_PROP_ONLINE, &val);
+		cc_online = !ret && val.intval;
+	}
+
+	if (qcom_bms_apply_limits(info, &pmic, &direct, &fg, cc_online)) {
+		info->cc_was_online = cc_online;
+		goto out;
+	}
+
+	if (!info->tcpm_psy)
+		goto out;
 
 	if (!have_direct || !direct.ops->set_charging_enabled ||
 	    !direct.ops->get_online || !direct.ops->get_health) {
@@ -759,10 +948,6 @@ static void qcom_bms_evaluate_direct_charge(struct qcom_bms_info *info)
 	direct.ops->get_health(direct.priv, &health);
 	if (have_fg && fg.ops->get_voltage)
 		fg.ops->get_voltage(fg.priv, &vbat_uv);
-
-	ret = power_supply_get_property(info->tcpm_psy,
-					POWER_SUPPLY_PROP_ONLINE, &val);
-	cc_online = !ret && val.intval;
 
 	if (cc_online)
 		info->cc_online_last = jiffies;
@@ -947,14 +1132,56 @@ out:
 		qcom_bms_fg_release(info, &fg);
 }
 
+/*
+ * Re-sample about 1 s and 3 s after a transition. The fuel gauge may
+ * still report the old current at the first check. Keep the timer
+ * independent of incoming events and serialize reads in status_work.
+ */
+static void qcom_bms_settle_work(struct work_struct *work)
+{
+	struct qcom_bms_info *info =
+		container_of(to_delayed_work(work), struct qcom_bms_info, settle_work);
+
+	guard(mutex)(&info->ops_lock);
+	if (!info->ready)
+		return;
+
+	info->refresh_battery = true;
+	mod_delayed_work(system_freezable_wq, &info->status_work, 0);
+	if (info->settle_again) {
+		info->settle_again = false;
+		queue_delayed_work(system_freezable_wq, &info->settle_work,
+				   msecs_to_jiffies(2000));
+	}
+}
+
 static void qcom_bms_status_work(struct work_struct *work)
 {
 	struct delayed_work *dwork = to_delayed_work(work);
 	struct qcom_bms_info *info =
 		container_of(dwork, struct qcom_bms_info, status_work);
+	bool was_held = info->charge_held;
+	bool was_pending = info->release_pending;
+	bool was_stopping = info->pump_stop_pending;
 
 	qcom_bms_evaluate_direct_charge(info);
 	qcom_bms_update_status(info);
+
+	mutex_lock(&info->ops_lock);
+	if (info->ready && (was_held != info->charge_held ||
+			    was_stopping != info->pump_stop_pending ||
+			    (was_pending && !info->release_pending))) {
+		info->settle_again = true;
+		mod_delayed_work(system_freezable_wq, &info->settle_work,
+				 msecs_to_jiffies(1000));
+	}
+
+	/* SOC IRQs drive normal transitions. Retry missed events while awake. */
+	if (info->ready && info->pmic_chg.ops && info->pmic_chg.ops->set_charge_hold &&
+	    (info->release_pending || (info->charge_end < 100 && info->input_present)))
+		queue_delayed_work(system_freezable_wq, &info->status_work,
+				   msecs_to_jiffies(15000));
+	mutex_unlock(&info->ops_lock);
 }
 
 static void qcom_bms_refresh_authentication(struct qcom_bms_info *info)
@@ -1317,6 +1544,8 @@ static int qcom_bms_probe(struct platform_device *pdev)
 	}
 
 	info->dev = &pdev->dev;
+	info->charge_start = 75;
+	info->charge_end = 100;
 	info->status = POWER_SUPPLY_STATUS_UNKNOWN;
 	/*
 	 * The USBIN path is suspended by default after PM8150B power-on. Assume
@@ -1347,6 +1576,7 @@ static int qcom_bms_probe(struct platform_device *pdev)
 	init_completion(&info->direct_chg.idle);
 	complete_all(&info->direct_chg.idle);
 	INIT_DELAYED_WORK(&info->status_work, qcom_bms_status_work);
+	INIT_DELAYED_WORK(&info->settle_work, qcom_bms_settle_work);
 	psy_cfg.drv_data = info;
 	psy_cfg.fwnode = dev_fwnode(&pdev->dev);
 
@@ -1392,6 +1622,9 @@ static int qcom_bms_probe(struct platform_device *pdev)
 			"qcom,tcpm-psy not specified; direct charge will not engage\n");
 	info->psy_nb.notifier_call = qcom_bms_psy_notifier;
 	power_supply_reg_notifier(&info->psy_nb);
+	mutex_lock(&info->ops_lock);
+	info->ready = true;
+	mutex_unlock(&info->ops_lock);
 
 	return 0;
 }
@@ -1405,7 +1638,11 @@ static void qcom_bms_remove(struct platform_device *pdev)
 	g_bms = NULL;
 	mutex_unlock(&qcom_bms_mutex);
 
+	mutex_lock(&info->ops_lock);
+	info->ready = false;
+	mutex_unlock(&info->ops_lock);
 	power_supply_unreg_notifier(&info->psy_nb);
+	cancel_delayed_work_sync(&info->settle_work);
 	cancel_delayed_work_sync(&info->status_work);
 	if (info->tcpm_psy)
 		power_supply_put(info->tcpm_psy);
