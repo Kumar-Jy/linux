@@ -266,6 +266,9 @@ static int iris_hfi_gen1_session_open(struct iris_inst *inst)
 	case V4L2_PIX_FMT_HEVC:
 		codec = HFI_VIDEO_CODEC_HEVC;
 		break;
+	case V4L2_PIX_FMT_VP8:
+		codec = HFI_VIDEO_CODEC_VP8;
+		break;
 	case V4L2_PIX_FMT_VP9:
 		codec = HFI_VIDEO_CODEC_VP9;
 		break;
@@ -301,7 +304,9 @@ static int iris_hfi_gen1_session_open(struct iris_inst *inst)
 	 * 4096-aligned DMA address.  Allocate a 16 KB coherent buffer now and
 	 * keep it alive for the entire session.
 	 */
-	if (inst->codec == V4L2_PIX_FMT_VP9 && inst->domain == DECODER) {
+	if ((inst->codec == V4L2_PIX_FMT_VP9 ||
+	     inst->codec == V4L2_PIX_FMT_VP8) &&
+	    inst->domain == DECODER) {
 		if (!inst->extradata_kvaddr) {
 			inst->extradata_size = SZ_16K;
 			inst->extradata_kvaddr =
@@ -1394,6 +1399,7 @@ static int iris_hfi_gen1_session_set_config_params(struct iris_inst *inst, u32 p
 	    ((core->iris_platform_data->legacy_vpu5 &&
 	      inst->codec == V4L2_PIX_FMT_H264) ||
 	     inst->codec == V4L2_PIX_FMT_HEVC ||
+	     inst->codec == V4L2_PIX_FMT_VP8 ||
 	     inst->codec == V4L2_PIX_FMT_VP9) &&
 	    (core->iris_platform_data->legacy_vpu5 ||
 	     inst->sub_state & IRIS_INST_SUB_FIRST_IPSC)) {
