@@ -1,3 +1,10 @@
+2026-12-21 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.0-0:
+	- Linux: merge upstream Linux 7.4 final (v7.4), picking up final fixes across arm64 KVM, scheduler, perf, nospec, i2c, spi and kbuild
+	- Iris: enable VP8 decode scoped to SM8150 legacy VPU5, drop encoder operating rate to match spec, release OPP constraints on power-on failure, and fix runtime PM imbalance / timestamp OOB read
+	- USB / Power: defer Qualcomm TCPM CC/attach events during debounce and refresh LN8000 op_mode / status polling safely
+	- Packaging: bump linux-nabu-rc to 7.4.0-0 (kernel release 7.4.0-0-krjy)
+
 2026-12-15 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.rc7-0:
 	- Linux: merge upstream Linux 7.4-rc7 (v7.4-rc7), picking up fixes across GPU, networking, arm64, input, USB, tracing and fuse

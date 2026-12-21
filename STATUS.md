@@ -1,6 +1,6 @@
 # Xiaomi Pad 5 (`nabu`) — Linux 7.4 Status
 
-> **SoC:** Qualcomm Snapdragon 860 (`SM8150-AC`, `aarch64`) · **Branch:** `nabu/7.4.y` · **Baseline:** `Linux 7.4-rc7` · **Package:** `linux-nabu-rc` (`7.4.rc7-0`)
+> **SoC:** Qualcomm Snapdragon 860 (`SM8150-AC`, `aarch64`) · **Branch:** `nabu/7.4.y` · **Baseline:** `Linux 7.4` · **Package:** `linux-nabu-rc` (`7.4.0-0`)
 
 ---
 
