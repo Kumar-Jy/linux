@@ -331,12 +331,13 @@ jobs:
 
           ### ✨ Hardware Support Built-in
           - **Display & Touch:** 120Hz refresh rate, Novatek NT36523 touchscreen + stylus pen
+          - **Cameras:** Rear OV13B10 (CN3927 AF) & front OV8856 via Qualcomm CAMSS
           - **Audio:** Quad speaker routing (Cirrus CS35L41 amplifiers) & 24-bit mic capture
-          - **Video:** Qualcomm Iris VPU hardware video decoding
-          - **Charging & Battery:** PM8150B SMB5 charger driver (15W USB-PD) + Renesas IDTP9418 wireless stylus charger
+          - **Video:** Qualcomm Iris VPU hardware decode (H.264/HEVC/VP8/VP9) & encode (H.264/HEVC)
+          - **Charging & Battery:** PM8150B SMB5 + LN8000 direct fast charging, USB-PD, battery charge thresholds, and Renesas IDTP9418 wireless stylus charger
           - **Sensors:** Snapdragon SLPI FastRPC sensor island (accelerometer, ambient light, gyroscope)
-          - **Power Management:** Deep sleep, PSCI cpuidle suspend, Bluetooth pull-up fix
-          - **Peripherals:** Official Xiaomi magnetic keyboard & cover lid hall sensor
+          - **Power Management:** `s2idle` & `deep` suspend, PSCI cpuidle, Bluetooth pull-up fix
+          - **Peripherals & Containers:** Official Xiaomi magnetic keyboard & cover lid hall sensor, Waydroid support
           """
 
           notes = inspect.cleandoc(notes)
