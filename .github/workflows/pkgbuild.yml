@@ -137,7 +137,7 @@ jobs:
             -v "$(pwd):/work" \
             -v "$(pwd)/pkg-out:/output" \
             -w /work \
-            fedora:latest \
+            fedora:45 \
             bash -c '
               set -euo pipefail
               git config --global --add safe.directory /work 2>/dev/null || true
@@ -375,4 +375,4 @@ jobs:
             gh workflow run "Arch pkgs" --repo Kumar-Jy/nabu-pkgs --ref arch -f kernel_tracks=7.3 2>/dev/null || true
           fi
           gh workflow run "ubuntu-repo.yml" --repo Kumar-Jy/nabu-pkgs --ref ubuntu 2>/dev/null || true
-          gh workflow run "fedora-repo.yml" --repo Kumar-Jy/nabu-pkgs --ref fedora 2>/dev/null || true
+          gh workflow run "fedora-7.4-repo.yml" --repo Kumar-Jy/nabu-pkgs --ref fedora 2>/dev/null || true
