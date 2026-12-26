@@ -125,7 +125,7 @@ jobs:
             -v "$(pwd):/work" \
             -v "$(pwd)/pkg-out:/output" \
             -w /work \
-            fedora:latest \
+            fedora:45 \
             bash -c '
               set -euo pipefail
               git config --global --add safe.directory /work 2>/dev/null || true
