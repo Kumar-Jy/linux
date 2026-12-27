@@ -1,7 +1,7 @@
 2026-12-27 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.3.11-0:
 	- Linux: merge upstream stable Linux 7.3.11 (v7.3.11), picking up fixes across arm64 KVM, networking, scheduler, i2c, watchdog, firewire, drm, and kbuild
-	- FastRPC: integrate upstream init-ordering, signal-interrupted context, and lock-free put_work fixes alongside nabu FastRPC changes
+	- FastRPC: integrate upstream init-ordering, signal-interrupted context, and lock-free put_work fixes alongside nabu FastRPC changes, and fix remote heap, mmap and probe cleanup error paths
 	- Config: enable CONFIG_NFT_FIB_INET for firewalld/nftables inet fib support
 	- Packaging: bump linux-nabu to 7.3.11-0 (kernel release 7.3.11-0-krjy)
 
