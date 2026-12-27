@@ -1,3 +1,9 @@
+2026-12-27 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.0-0:
+	- FastRPC: rebase on upstream v7.4 with SDSP IOVA alias workaround, legacy context-ID and polling metadata framing, dynamic remote heap allocation, SLPI protection-domain attach waiting, and remote heap/mmap/PDR error-path fixes
+	- Config: enable CONFIG_NFT_FIB_INET for firewalld/nftables inet fib support
+	- CI: pin Fedora build container to fedora:45 and trigger the 7.4 repo workflow
+
 2026-12-22 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.0-0:
 	- Linux: merge upstream Linux 7.4 final (v7.4), picking up final fixes across arm64 KVM, scheduler, perf, nospec, i2c, spi and kbuild
