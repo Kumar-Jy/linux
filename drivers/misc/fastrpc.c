@@ -2249,7 +2249,7 @@ static int fastrpc_get_dsp_info(struct fastrpc_user *fl, char __user *argp)
 	return 0;
 }
 
-static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *buf)
+static int fastrpc_req_munmap_dsp(struct fastrpc_user *fl, struct fastrpc_buf *buf)
 {
 	struct fastrpc_invoke_args args[1] = { [0] = { 0 } };
 	struct fastrpc_munmap_req_msg req_msg;
@@ -2267,12 +2267,21 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_MUNMAP, 1, 0);
 	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE, sc,
 				      &args[0]);
-	if (!err) {
+	if (!err)
 		dev_dbg(dev, "unmmap\tpt 0x%09lx OK\n", buf->raddr);
-		fastrpc_buf_free(buf);
-	} else {
+	else
 		dev_err(dev, "unmmap\tpt 0x%09lx ERROR\n", buf->raddr);
-	}
+
+	return err;
+}
+
+static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *buf)
+{
+	int err;
+
+	err = fastrpc_req_munmap_dsp(fl, buf);
+	if (!err)
+		fastrpc_buf_free(buf);
 
 	return err;
 }
@@ -2411,9 +2420,17 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	return 0;
 
 err_assign:
-	if (scm_assigned)
-		fastrpc_assign_remote_heap_to_hlos(fl->cctx, buf);
-	fastrpc_req_munmap_impl(fl, buf);
+	/*
+	 * Unwind in reverse order of setup: unmap from the DSP, reassign
+	 * ownership back to HLOS, then free the buffer. If either step fails,
+	 * keep the buffer leaked rather than freeing memory the DSP may still
+	 * own.
+	 */
+	if (fastrpc_req_munmap_dsp(fl, buf))
+		return err;
+	if (scm_assigned && fastrpc_assign_remote_heap_to_hlos(fl->cctx, buf))
+		return err;
+	fastrpc_buf_free(buf);
 
 	return err;
 }
