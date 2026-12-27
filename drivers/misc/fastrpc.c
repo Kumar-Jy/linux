@@ -5,9 +5,11 @@
 #include <linux/completion.h>
 #include <linux/device.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-map-ops.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma-resv.h>
 #include <linux/idr.h>
+#include <linux/iommu.h>
 #include <linux/list.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
@@ -227,6 +229,9 @@ struct fastrpc_buf {
 	void *virt;
 	dma_addr_t dma_addr;
 	u64 size;
+	struct iommu_domain *alias_domain;
+	dma_addr_t alias_iova;
+	size_t alias_size;
 	/* Lock for dma buf attachments */
 	struct mutex lock;
 	struct list_head attachments;
@@ -334,6 +339,7 @@ struct fastrpc_channel_ctx {
 	atomic_t ctx_seq;
 	u64 dma_mask;
 	const struct fastrpc_soc_data *soc_data;
+	bool sdsp_iova_workaround;
 };
 
 struct fastrpc_device {
@@ -472,14 +478,80 @@ static int fastrpc_map_lookup(struct fastrpc_user *fl, int fd,
 	return ret;
 }
 
+static void fastrpc_buf_unmap_sdsp_alias(struct fastrpc_buf *buf)
+{
+	if (buf->alias_domain) {
+		size_t unmapped;
+
+		unmapped = iommu_unmap(buf->alias_domain, buf->alias_iova,
+				      buf->alias_size);
+		if (unmapped != buf->alias_size)
+			dev_warn(buf->dev,
+				 "failed to fully unmap SDSP IOVA alias %pad (%zu/%zu)\n",
+				 &buf->alias_iova, unmapped, buf->alias_size);
+	}
+}
+
 static void fastrpc_buf_free(struct fastrpc_buf *buf)
 {
 	if (!buf)
 		return;
 
+	fastrpc_buf_unmap_sdsp_alias(buf);
 	dma_free_coherent(buf->dev, buf->size, buf->virt,
 			  fastrpc_ipa_to_dma_addr(buf->fl->cctx, buf->dma_addr));
 	kfree(buf);
+}
+
+static int fastrpc_buf_map_sdsp_alias(struct fastrpc_buf *buf, int sid)
+{
+	struct iommu_domain *domain;
+	dma_addr_t dma_addr = fastrpc_ipa_to_dma_addr(buf->fl->cctx, buf->dma_addr);
+	dma_addr_t alias = dma_addr + ((u64)sid << 32);
+	size_t size = PAGE_ALIGN(buf->size);
+	size_t mapped = 0;
+	unsigned int prot = IOMMU_READ | IOMMU_WRITE;
+	int ret;
+
+	domain = iommu_get_domain_for_dev(buf->dev);
+	if (!domain)
+		return -ENODEV;
+
+	if (dev_is_dma_coherent(buf->dev))
+		prot |= IOMMU_CACHE;
+
+	while (mapped < size) {
+		phys_addr_t phys;
+
+		phys = iommu_iova_to_phys(domain, dma_addr + mapped);
+		if (!phys) {
+			ret = -EFAULT;
+			goto err_unmap;
+		}
+
+		ret = iommu_map(domain, alias + mapped, phys, PAGE_SIZE, prot,
+				GFP_KERNEL);
+		if (ret)
+			goto err_unmap;
+
+		mapped += PAGE_SIZE;
+	}
+
+	buf->alias_domain = domain;
+	buf->alias_iova = alias;
+	buf->alias_size = size;
+	buf->dma_addr = alias;
+
+	dev_dbg(buf->dev, "mapped SDSP IOVA alias %pad -> %pad (%zu bytes)\n",
+		&alias, &dma_addr, size);
+
+	return 0;
+
+err_unmap:
+	if (mapped)
+		iommu_unmap(domain, alias, mapped);
+
+	return ret;
 }
 
 static int __fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
@@ -527,8 +599,19 @@ static int fastrpc_buf_alloc(struct fastrpc_user *fl, struct device *dev,
 
 	buf = *obuf;
 
-	if (fl->sctx && fl->sctx->sid)
-		buf->dma_addr += fastrpc_sid_offset(fl->cctx, fl->sctx);
+	if (fl->sctx && fl->sctx->sid) {
+		if (fl->cctx->sdsp_iova_workaround) {
+			ret = fastrpc_buf_map_sdsp_alias(buf, fl->sctx->sid);
+			if (ret) {
+				dev_err(dev, "failed to map SDSP IOVA alias: %d\n", ret);
+				fastrpc_buf_free(buf);
+				*obuf = NULL;
+				return ret;
+			}
+		} else {
+			buf->dma_addr += fastrpc_sid_offset(fl->cctx, fl->sctx);
+		}
+	}
 
 	return 0;
 }
@@ -2744,6 +2827,10 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	data->soc_data = soc_data;
 	data->poll_mode_supported = soc_data->poll_mode_supported ||
 		of_machine_get_match(fastrpc_poll_supported_machines);
+	data->sdsp_iova_workaround = domain_id == SDSP_DOMAIN_ID &&
+					    of_machine_is_compatible("qcom,sm8150");
+	if (data->sdsp_iova_workaround)
+		dev_info(rdev, "enabling SM8150 SDSP high-IOVA workaround\n");
 
 	kref_init(&data->refcount);
 	atomic_set(&data->ctx_seq, 0);
