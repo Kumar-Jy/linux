@@ -21,6 +21,7 @@
 #include <linux/rpmsg.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
+#include <linux/soc/qcom/pdr.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <uapi/misc/fastrpc.h>
 #include <linux/of_reserved_mem.h>
@@ -71,6 +72,7 @@
 #define INIT_FILELEN_MAX (2 * 1024 * 1024)
 #define INIT_FILE_NAMELEN_MAX (128)
 #define FASTRPC_DEVICE_NAME	"fastrpc"
+#define FASTRPC_ATTACH_PD_TIMEOUT	(15 * HZ)
 
 /* Add memory to static PD pool, protection thru XPU */
 #define ADSP_MMAP_HEAP_ADDR  4
@@ -338,7 +340,12 @@ struct fastrpc_channel_ctx {
 	atomic_t ctx_seq;
 	u64 dma_mask;
 	const struct fastrpc_soc_data *soc_data;
+	struct device *dev;
 	bool sdsp_iova_workaround;
+	struct pdr_handle *attach_pdr;
+	struct pdr_service *attach_pdr_service;
+	wait_queue_head_t attach_pd_wait;
+	bool attach_pd_up;
 };
 
 struct fastrpc_device {
@@ -2063,7 +2070,28 @@ static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 {
 	struct fastrpc_invoke_args args[1];
 	int client_id = fl->client_id;
+	long wait_ret;
 	u32 sc;
+
+	if (pd == SENSORS_PD && fl->cctx->attach_pdr &&
+	    !READ_ONCE(fl->cctx->attach_pd_up)) {
+		dev_info(fl->cctx->dev,
+			 "waiting for attach protection domain\n");
+		wait_ret = wait_event_interruptible_timeout(
+			fl->cctx->attach_pd_wait,
+			READ_ONCE(fl->cctx->attach_pd_up) ||
+			!READ_ONCE(fl->cctx->rpdev),
+			FASTRPC_ATTACH_PD_TIMEOUT);
+		if (wait_ret < 0)
+			return wait_ret;
+		if (!wait_ret) {
+			dev_err(fl->cctx->dev,
+				"timed out waiting for attach protection domain\n");
+			return -ETIMEDOUT;
+		}
+		if (!READ_ONCE(fl->cctx->rpdev))
+			return -EPIPE;
+	}
 
 	args[0].ptr = (u64)(uintptr_t) &client_id;
 	args[0].length = sizeof(client_id);
@@ -2753,6 +2781,86 @@ static const struct of_device_id fastrpc_poll_supported_machines[] __maybe_unuse
 	{},
 };
 
+#if IS_REACHABLE(CONFIG_QCOM_PDR_HELPERS)
+static void fastrpc_attach_pd_status(int state, char *service_path, void *priv)
+{
+	struct fastrpc_channel_ctx *cctx = priv;
+	bool up = state == SERVREG_SERVICE_STATE_UP;
+
+	WRITE_ONCE(cctx->attach_pd_up, up);
+	wake_up_all(&cctx->attach_pd_wait);
+
+	dev_info(cctx->dev, "protection domain %s is %s (state %#x)\n",
+		 service_path, up ? "up" : "not ready", state);
+}
+
+static int fastrpc_attach_pdr_init(struct fastrpc_channel_ctx *cctx,
+				   struct device_node *node)
+{
+	const char *service_name;
+	const char *service_path;
+	int ret;
+
+	if (!of_property_present(node, "qcom,protection-domain"))
+		return 0;
+
+	ret = of_property_read_string_index(node, "qcom,protection-domain", 0,
+					    &service_name);
+	if (ret)
+		return ret;
+
+	ret = of_property_read_string_index(node, "qcom,protection-domain", 1,
+					    &service_path);
+	if (ret)
+		return ret;
+
+	cctx->attach_pdr = pdr_handle_alloc(fastrpc_attach_pd_status, cctx);
+	if (IS_ERR(cctx->attach_pdr)) {
+		ret = PTR_ERR(cctx->attach_pdr);
+		cctx->attach_pdr = NULL;
+		return dev_err_probe(cctx->dev, ret,
+				     "failed to allocate attach PDR handle\n");
+	}
+
+	cctx->attach_pdr_service = pdr_add_lookup(cctx->attach_pdr,
+						   service_name, service_path);
+	if (IS_ERR(cctx->attach_pdr_service)) {
+		ret = PTR_ERR(cctx->attach_pdr_service);
+		cctx->attach_pdr_service = NULL;
+		pdr_handle_release(cctx->attach_pdr);
+		cctx->attach_pdr = NULL;
+		return dev_err_probe(cctx->dev, ret,
+				     "failed to register attach PDR lookup\n");
+	}
+
+	dev_info(cctx->dev, "tracking protection domain %s for %s\n",
+		 service_path, service_name);
+
+	return 0;
+}
+
+static void fastrpc_attach_pdr_release(struct fastrpc_channel_ctx *cctx)
+{
+	pdr_handle_release(cctx->attach_pdr);
+	cctx->attach_pdr = NULL;
+	cctx->attach_pdr_service = NULL;
+}
+#else
+static int fastrpc_attach_pdr_init(struct fastrpc_channel_ctx *cctx,
+				   struct device_node *node)
+{
+	if (!of_property_present(node, "qcom,protection-domain"))
+		return 0;
+
+	return dev_err_probe(cctx->dev, -EOPNOTSUPP,
+			     "attach PDR support is not reachable\n");
+}
+
+static void fastrpc_attach_pdr_release(struct fastrpc_channel_ctx *cctx)
+{
+}
+#endif
+
 static void fastrpc_notify_users(struct fastrpc_user *user)
 {
 	struct fastrpc_invoke_ctx *ctx;
@@ -2845,10 +2953,16 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	data->soc_data = soc_data;
 	data->poll_mode_supported = soc_data->poll_mode_supported ||
 		of_machine_get_match(fastrpc_poll_supported_machines);
+	data->dev = rdev;
+	init_waitqueue_head(&data->attach_pd_wait);
 	data->sdsp_iova_workaround = domain_id == SDSP_DOMAIN_ID &&
 					    of_machine_is_compatible("qcom,sm8150");
 	if (data->sdsp_iova_workaround)
 		dev_info(rdev, "enabling SM8150 SDSP high-IOVA workaround\n");
+
+	err = fastrpc_attach_pdr_init(data, rdev->of_node);
+	if (err)
+		goto err_free_data;
 
 	kref_init(&data->refcount);
 	atomic_set(&data->ctx_seq, 0);
@@ -2918,6 +3032,7 @@ err_depopulate:
 	return err;
 
 err_free_data:
+	fastrpc_attach_pdr_release(data);
 	kfree(data);
 	return err;
 }
@@ -2940,6 +3055,9 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 	list_for_each_entry(user, &cctx->users, user)
 		fastrpc_notify_users(user);
 	spin_unlock_irqrestore(&cctx->lock, flags);
+	wake_up_all(&cctx->attach_pd_wait);
+
+	fastrpc_attach_pdr_release(cctx);
 
 	if (cctx->remote_heap)
 		fastrpc_buf_free(cctx->remote_heap);
