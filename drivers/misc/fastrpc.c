@@ -334,6 +334,8 @@ struct fastrpc_channel_ctx {
 	struct fastrpc_device *secure_fdevice;
 	struct fastrpc_device *fdevice;
 	struct fastrpc_buf *remote_heap;
+	/* Serialize remote heap allocation, SCM ownership changes and teardown */
+	struct mutex remote_heap_lock;
 	bool secure;
 	bool unsigned_support;
 	bool poll_mode_supported;
@@ -610,6 +612,31 @@ static int fastrpc_remote_heap_alloc(struct fastrpc_user *fl, struct device *dev
 	return  __fastrpc_buf_alloc(fl, rdev, size, obuf);
 }
 
+static int fastrpc_assign_remote_heap_to_hlos(struct fastrpc_channel_ctx *cctx,
+					      struct fastrpc_buf *buf)
+{
+	u64 src_perms = 0;
+	struct qcom_scm_vmperm dst_perms;
+	int i, err;
+
+	if (!buf || !cctx->vmcount)
+		return 0;
+
+	for (i = 0; i < cctx->vmcount; i++)
+		src_perms |= BIT(cctx->vmperms[i].vmid);
+
+	dst_perms.vmid = QCOM_SCM_VMID_HLOS;
+	dst_perms.perm = QCOM_SCM_PERM_RWX;
+	err = qcom_scm_assign_mem(buf->phys, (u64)buf->size,
+				  &src_perms, &dst_perms, 1);
+	if (err)
+		dev_err(cctx->dev,
+			"Failed to assign memory phys 0x%llx size 0x%llx back to HLOS err %d\n",
+			buf->phys, buf->size, err);
+
+	return err;
+}
+
 static void fastrpc_channel_ctx_free(struct kref *ref)
 {
 	struct fastrpc_channel_ctx *cctx;
@@ -617,6 +644,7 @@ static void fastrpc_channel_ctx_free(struct kref *ref)
 	cctx = container_of(ref, struct fastrpc_channel_ctx, refcount);
 
 	idr_destroy(&cctx->ctx_idr);
+	mutex_destroy(&cctx->remote_heap_lock);
 	kfree(cctx);
 }
 
@@ -1643,6 +1671,7 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	char *name;
 	int err;
 	bool scm_done = false;
+	bool heap_allocated = false;
 	struct {
 		int client_id;
 		u32 namelen;
@@ -1671,12 +1700,16 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	}
 	inbuf.client_id = fl->client_id;
 	inbuf.namelen = init.namelen;
-	inbuf.pageslen = 0;
+	inbuf.pageslen = 1;
+
+	mutex_lock(&fl->cctx->remote_heap_lock);
 	if (!fl->cctx->remote_heap) {
 		err = fastrpc_remote_heap_alloc(fl, fl->sctx->dev, init.memlen,
 						&fl->cctx->remote_heap);
 		if (err)
-			goto err_name;
+			goto err_unlock_name;
+
+		heap_allocated = true;
 
 		/* Map if we have any heap VMIDs associated with this ADSP Static Process. */
 		if (fl->cctx->vmcount) {
@@ -1689,10 +1722,9 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 			if (err) {
 				dev_err(fl->sctx->dev, "Failed to assign memory with phys 0x%llx size 0x%llx err %d\n",
 					fl->cctx->remote_heap->phys, fl->cctx->remote_heap->size, err);
-				goto err_map;
+				goto err_invoke;
 			}
 			scm_done = true;
-			inbuf.pageslen = 1;
 		}
 	}
 
@@ -1720,32 +1752,21 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	if (err)
 		goto err_invoke;
 
+	mutex_unlock(&fl->cctx->remote_heap_lock);
 	kfree(args);
 	kfree(name);
 
 	return 0;
 err_invoke:
-	if (fl->cctx->vmcount && scm_done) {
-		u64 src_perms = 0;
-		struct qcom_scm_vmperm dst_perms;
-		u32 i;
-
-		for (i = 0; i < fl->cctx->vmcount; i++)
-			src_perms |= BIT(fl->cctx->vmperms[i].vmid);
-
-		dst_perms.vmid = QCOM_SCM_VMID_HLOS;
-		dst_perms.perm = QCOM_SCM_PERM_RWX;
-		err = qcom_scm_assign_mem(fl->cctx->remote_heap->phys,
-						(u64)fl->cctx->remote_heap->size,
-						&src_perms, &dst_perms, 1);
-		if (err)
-			dev_err(fl->sctx->dev, "Failed to assign memory phys 0x%llx size 0x%llx err %d\n",
-				fl->cctx->remote_heap->phys, fl->cctx->remote_heap->size, err);
+	if (scm_done)
+		fastrpc_assign_remote_heap_to_hlos(fl->cctx,
+						   fl->cctx->remote_heap);
+	if (heap_allocated) {
+		fastrpc_buf_free(fl->cctx->remote_heap);
+		fl->cctx->remote_heap = NULL;
 	}
-err_map:
-	fastrpc_buf_free(fl->cctx->remote_heap);
-	fl->cctx->remote_heap = NULL;
-err_name:
+err_unlock_name:
+	mutex_unlock(&fl->cctx->remote_heap_lock);
 	kfree(name);
 err:
 	kfree(args);
@@ -2301,6 +2322,7 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	struct fastrpc_phy_page pages;
 	struct fastrpc_req_mmap req;
 	struct device *dev = fl->sctx->dev;
+	bool scm_assigned = false;
 	int err;
 	u32 sc;
 
@@ -2371,16 +2393,17 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 					buf->phys, buf->size, err);
 			goto err_assign;
 		}
+		scm_assigned = true;
 	}
-
-	spin_lock(&fl->lock);
-	list_add_tail(&buf->node, &fl->mmaps);
-	spin_unlock(&fl->lock);
 
 	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
 		err = -EFAULT;
 		goto err_assign;
 	}
+
+	spin_lock(&fl->lock);
+	list_add_tail(&buf->node, &fl->mmaps);
+	spin_unlock(&fl->lock);
 
 	dev_dbg(dev, "mmap\t\tpt 0x%09lx OK [len 0x%08llx]\n",
 		buf->raddr, buf->size);
@@ -2388,6 +2411,8 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	return 0;
 
 err_assign:
+	if (scm_assigned)
+		fastrpc_assign_remote_heap_to_hlos(fl->cctx, buf);
 	fastrpc_req_munmap_impl(fl, buf);
 
 	return err;
@@ -2889,6 +2914,9 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	if (!data)
 		return -ENOMEM;
 
+	mutex_init(&data->remote_heap_lock);
+	init_waitqueue_head(&data->attach_pd_wait);
+
 	if (vmcount) {
 		data->vmcount = vmcount;
 		for (i = 0; i < data->vmcount; i++) {
@@ -2902,7 +2930,7 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 		u64 src_perms;
 
 		err = of_reserved_mem_region_to_resource(rdev->of_node, 0, &res);
-		if (!err) {
+		if (!err && data->vmcount) {
 			src_perms = BIT(QCOM_SCM_VMID_HLOS);
 
 			err = qcom_scm_assign_mem(res.start, resource_size(&res), &src_perms,
@@ -2919,7 +2947,6 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	data->poll_mode_supported = soc_data->poll_mode_supported ||
 		of_machine_get_match(fastrpc_poll_supported_machines);
 	data->dev = rdev;
-	init_waitqueue_head(&data->attach_pd_wait);
 	data->domain_id = domain_id;
 	data->sdsp_iova_workaround = domain_id == SDSP_DOMAIN_ID &&
 					    of_machine_is_compatible("qcom,sm8150");
@@ -2991,6 +3018,8 @@ err_depopulate:
 	list_for_each_entry(user, &data->users, user)
 		fastrpc_notify_users(user);
 	spin_unlock_irqrestore(&data->lock, flags);
+	wake_up_all(&data->attach_pd_wait);
+	fastrpc_attach_pdr_release(data);
 
 	of_platform_depopulate(rdev);
 	fastrpc_channel_ctx_put(data);
@@ -2998,6 +3027,7 @@ err_depopulate:
 
 err_free_data:
 	fastrpc_attach_pdr_release(data);
+	mutex_destroy(&data->remote_heap_lock);
 	kfree(data);
 	return err;
 }
@@ -3024,9 +3054,15 @@ static void fastrpc_rpmsg_remove(struct rpmsg_device *rpdev)
 
 	fastrpc_attach_pdr_release(cctx);
 
-
-	if (cctx->remote_heap)
+	mutex_lock(&cctx->remote_heap_lock);
+	if (cctx->remote_heap) {
+		if (cctx->vmcount)
+			fastrpc_assign_remote_heap_to_hlos(cctx,
+							   cctx->remote_heap);
 		fastrpc_buf_free(cctx->remote_heap);
+		cctx->remote_heap = NULL;
+	}
+	mutex_unlock(&cctx->remote_heap_lock);
 
 	of_platform_depopulate(&rpdev->dev);
 
