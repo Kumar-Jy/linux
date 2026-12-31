@@ -388,7 +388,8 @@ static void keyboard_apply_state_locked(void)
 		}
 		msleep(2);
 
-		keyboard_pinctrl_apply_locked(mdata->screen_is_on);
+		/* The lid can open before the display unblanks. */
+		keyboard_pinctrl_apply_locked(true);
 		mdata->powered_on = true;
 		xiaomi_keyboard_connection_change(true);
 	} else if (!on && mdata->powered_on) {
