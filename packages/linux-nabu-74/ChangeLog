@@ -1,3 +1,11 @@
+2026-12-31 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
+	* 7.4.0-1:
+	- FastRPC: unwind mmap errors in reverse order (INIT_MUNMAP before HLOS SCM reassign, avoid freeing PD-owned buffers on cleanup failure)
+	- Display: nt36523: add 20 ms VDDIO settle delay before reset and HyperOS pre-sleep-out init writes for CSOT/Tianma Nabu panels
+	- NVMEM: qcom-spmi-sdam: expose full register range (0x40..0xBF / 0xE5..0xE6) to fix -ERANGE (-34) errors in rtc-pm8xxx and qcom-fg SDAM cells
+	- Input: xiaomi_keyboard: select active pinctrl state on power-on so lid reopen before display unblank does not leave GPIO4 in suspend state (#4)
+	- Packaging: bump linux-nabu-rc to 7.4.0-1 (kernel release 7.4.0-1-krjy)
+
 2026-12-27 Kumar-Jy <20044626+Kumar-Jy@users.noreply.github.com>
 	* 7.4.0-0:
 	- FastRPC: rebase on upstream v7.4 with SDSP IOVA alias workaround, legacy context-ID and polling metadata framing, dynamic remote heap allocation, SLPI protection-domain attach waiting, and remote heap/mmap/PDR error-path fixes
