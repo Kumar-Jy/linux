@@ -174,8 +174,8 @@
  * programmed (measured: with a PD 9 V/3 A charger, icl=0 and the battery
  * kept discharging). Relax it to 3 s and cap the retry count.
  */
-#define APSD_RETRY_MS 3000
-#define APSD_MAX_RETRIES 5
+#define APSD_RETRY_MS 2500
+#define APSD_MAX_RETRIES 2
 
 /*
  * bit2:0 encoding of BATTERY_CHARGER_STATUS_1, ordered per the PM8150B
@@ -854,12 +854,12 @@ static const struct smb_init_register smb5_init_seq[] = {
 	/*
 	 * This overrides all of the other current limit configs and is
 	 * expected to be used for setting limits based on temperature.
-	 * We set some relatively safe default value while still allowing
-	 * a comfortably fast charging rate.
+	 * Match Xiaomi Pad 5 battery DT (3.0 A = 0.34C on 8720 mAh pack)
+	 * so PMIC charging runs at full speed whenever LN8000 is inactive.
 	 */
 	{ .addr = FAST_CHARGE_CURRENT_CFG,
 	  .mask = FAST_CHARGE_CURRENT_SETTING_MASK,
-	  .val = 1950000 / CURRENT_SCALE_FACTOR },
+	  .val = 3000000 / CURRENT_SCALE_FACTOR },
 };
 
 static int smb_init_hw(struct smb_chip *chip,
